@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+type: software
+title: "footnote"
+abstract: "Question answering over SEC 10-K filings with citations, and an XBRL-derived eval harness that measures how often it's right."
+authors:
+  - family-names: Gappa
+    given-names: Emilio
+repository-code: "https://github.com/CH4RL3I/footnote"
+url: "https://gappa.me"
+license: MIT
+version: "v0.1.0"
+date-released: "2026-09-29"

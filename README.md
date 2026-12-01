@@ -345,6 +345,18 @@ Reference run on an Apple-silicon laptop that was also heavily loaded: ingest an
 - Scoring accepts a correct number anywhere in the answer, so an answer that lists several figures could match by luck.
 - The numeric tolerance was tightened from 0.5% to 0.1% after I saw a near-miss counted correct. I rescored the stored answers rather than rerunning the generator.
 
+## Disclaimer
+
+Research code, written to answer one question and report the result. Nothing here is investment advice. This project is not affiliated with or endorsed by any company, platform or data provider named in it.
+
+## Contributing
+
+Issues and pull requests are welcome. For a larger change, please open an issue first to agree on the approach, and add a test with every fix.
+
 ## License
 
 MIT, Emilio Gappa, 2026.
+
+---
+
+Built and maintained by [Emilio Gappa](https://gappa.me) · [LinkedIn](https://www.linkedin.com/in/emiliogappa/)
