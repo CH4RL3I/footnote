@@ -5,7 +5,7 @@ description = "Question answering over SEC 10-K filings with page-level citation
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Emilio Gappa" }]
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 dependencies = [
     "httpx>=0.27",
     "beautifulsoup4>=4.12",
