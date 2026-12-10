@@ -1,3 +1,4 @@
+import json
 from contextlib import closing
 
 import numpy as np
@@ -47,3 +48,31 @@ def test_rebuilding_bm25_index_removes_vectors_from_old_chunks(tmp_path, monkeyp
     assert restored.vectors is None
     with pytest.raises(SystemExit, match="has no vectors"):
         restored.retriever("dense", FakeEmbedder())
+
+
+@pytest.mark.parametrize(
+    ("strategy", "text", "is_whole_line"),
+    [
+        ("section", "revenue\nincome", True),
+        ("section", "revenue", None),
+        ("fixed", "revenue\nincome", None),
+    ],
+)
+def test_load_legacy_index_recovers_only_known_line_boundaries(
+    tmp_path, monkeypatch, strategy, text, is_whole_line
+):
+    stored = make_chunk("sample", text).to_dict()
+    for field in ("starts_at_line_boundary", "ends_at_line_boundary", "chunking_strategy"):
+        del stored[field]
+    monkeypatch.setattr(index.config, "INDEX_DIR", tmp_path)
+    index_path = tmp_path / strategy
+    index_path.mkdir()
+    (index_path / "chunks.jsonl").write_text(json.dumps(stored), encoding="utf-8")
+
+    restored = index.load_index(strategy)
+
+    chunk = restored.by_id["sample"]
+    assert restored.chunking == chunk.chunking_strategy == strategy
+    assert chunk.starts_at_line_boundary is is_whole_line
+    assert chunk.ends_at_line_boundary is is_whole_line
+    assert restored.vectors is None

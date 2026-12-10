@@ -47,9 +47,15 @@ def test_bm25_ranks_the_matching_chunk_first():
     assert len(hits) == 3
 
 
-def test_dense_ranks_by_cosine():
-    emb = FakeEmbedder()
-    vectors = emb.embed([c.text for c in CHUNKS], "document")
+def test_dense_ranks_by_cosine_using_query_mode():
+    class QueryEmbedder(FakeEmbedder):
+        def embed(self, texts, kind):
+            assert texts == ["risk"]
+            assert kind == "query"
+            return super().embed(texts, kind)
+
+    emb = QueryEmbedder()
+    vectors = FakeEmbedder().embed([c.text for c in CHUNKS], "document")
     hits = DenseRetriever(CHUNKS, vectors, emb).search("risk", 2)
     assert hits[0][0] == "c1"
 
@@ -65,3 +71,20 @@ def test_hybrid_fuses_both_rankings():
     hybrid = HybridRetriever([Fixed(["a", "b", "c"]), Fixed(["c", "b", "d"])], depth=10)
     # c: 1/63 + 1/61 narrowly beats b: 2/62; a and d appear once each.
     assert [i for i, _ in hybrid.search("q", 4)] == ["c", "b", "a", "d"]
+
+
+def test_hybrid_uses_configured_retrieval_depth_and_rank_offset():
+    class Fixed:
+        def __init__(self, ids):
+            self.ids = ids
+
+        def search(self, query, k):
+            assert query == "income"
+            return [(i, 1.0) for i in self.ids[:k]]
+
+    hybrid = HybridRetriever([Fixed(["a", "b", "deep"]), Fixed(["c", "d", "deep"])], depth=2, k=5)
+
+    hits = hybrid.search("income", 3)
+
+    assert [i for i, _ in hits] == ["a", "c", "b"]
+    assert [score for _, score in hits] == pytest.approx([1 / 6, 1 / 6, 1 / 7])
