@@ -304,16 +304,21 @@ Q3 2026 (July through September). Footnote reads the
 [EDGAR quarterly master index](https://www.sec.gov/Archives/edgar/full-index/2026/QTR3/master.idx),
 excludes amendments and deduplicates accession numbers. The submission header
 identifies the subject company. The [SEC ticker and exchange list](https://www.sec.gov/files/company_tickers_exchange.json)
-maps its CIK to a current US exchange-listed ticker. The study uses that ticker
-as a proxy for the security named in the filing. Each issuer and filing date
-counts once. Issuers with zero or multiple listed tickers and events without a
-complete price window are excluded.
+maps its CIK to a US exchange-listed ticker using the snapshot downloaded on
+December 16, 2026 UTC. The study uses that ticker as a proxy for the security
+named in the filing. Issuers taken over after the quarter are dropped as unmapped
+when their ticker disappears from the list. Each issuer and filing date counts
+once. Filings with multiple subject companies are excluded.
 
-Of 270 initial filings, 151 events had a complete window. The study excluded
+Of 270 initial filings, 146 events entered the chart. The study excluded
 52 filings without a listed ticker and 47 with multiple listed tickers. It then
 collapsed 18 same-issuer, same-date filings and dropped two events with missing
-or incomplete prices. The mean cumulative abnormal price return through day 20
-was **−6.04 percentage points** versus SPY.
+or incomplete prices. It also excluded five events with an issuer daily price
+return above 50% in magnitude. Through day 20, mean cumulative abnormal price
+return was −7.04 percentage points versus SPY, the median was −4.05 percentage
+points, and 57.5% of events were negative. The naive standard error was 2.54
+percentage points. Event windows overlap, so the independence assumption behind
+that standard error fails.
 
 ![Mean cumulative abnormal price return through 20 trading sessions after an initial Schedule 13D filing](docs/filing-radar-2026-q3.png)
 
@@ -324,12 +329,14 @@ after the SEC filing date. Its return starts at the preceding trading session's
 close. This convention uses the date alone and omits filing-day returns when
 the filing date is a trading day.
 [Nasdaq Historical Quotes](https://www.nasdaq.com/market-activity/quotes/historical)
-provides the daily closes for both sides. The calculation uses the published
-closes as supplied, with no additional dividend or split adjustments.
-
-The current ticker map can omit delisted companies, multiple filings for an
-issuer can have overlapping windows, and other news can affect the returns.
-Treat the chart as a descriptive result for the covered events.
+provides the daily closes for both sides through an undocumented endpoint.
+Automated use may require Nasdaq's permission under its
+[terms](https://www.nasdaq.com/legal). The calculation uses the published closes
+as supplied. The daily-move filter can exclude both splits and genuine large
+price changes. Excluding cash distributions can make distribution-paying targets
+such as closed-end funds look worse than they would on a total-return basis.
+Other news can affect the returns, so treat the chart as a descriptive result
+for the covered events.
 
 With the same `SEC_USER_AGENT` setting as the Quickstart, regenerate the chart:
 
@@ -337,9 +344,10 @@ With the same `SEC_USER_AGENT` setting as the Quickstart, regenerate the chart:
 uv run filingqa filing-radar
 ```
 
-The command prints the cohort counts and day-20 result. Source responses are cached
-under `data/raw/`. Use `--year`, `--quarter`, and `--output` to choose another
-completed quarter or chart path.
+The command prints the ticker-map download date, cohort counts, flagged events,
+and day-20 statistics. Source responses are cached under `data/raw/`. Use
+`--year`, `--quarter`, and `--output` to choose another completed quarter or chart
+path.
 
 ## Design
 

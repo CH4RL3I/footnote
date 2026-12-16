@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from itertools import pairwise
 from pathlib import Path
-from statistics import mean
+from statistics import mean, median, stdev
 
 import httpx
 
@@ -18,6 +20,7 @@ from . import config
 from .edgar import EdgarClient, safe_name
 
 SESSIONS = 20
+MAX_DAILY_MOVE = 0.50
 LISTED_EXCHANGES = {"Nasdaq", "NYSE", "CBOE", "TXSE"}
 
 
@@ -26,6 +29,10 @@ class IndexFiling:
     accession: str
     filed: date
     index_ciks: tuple[int, ...]
+
+
+class PriceOutlier(ValueError):
+    """A complete event window contains an extreme issuer price move."""
 
 
 def initial_filings(index: str) -> list[IndexFiling]:
@@ -52,11 +59,13 @@ def initial_filings(index: str) -> list[IndexFiling]:
     ]
 
 
-def subject_cik(header: str) -> int:
-    """Read the subject company CIK from the submission header, apart from reporter CIKs."""
+def subject_cik(header: str) -> int | None:
+    """Read the subject company CIK, or return None for a multi-subject filing."""
     blocks = header.split("<SUBJECT-COMPANY>")[1:]
-    if len(blocks) != 1:
-        raise ValueError("Expected one subject company in EDGAR submission header")
+    if len(blocks) > 1:
+        return None
+    if not blocks:
+        raise ValueError("Missing subject company in EDGAR submission header")
     subject, end, _ = blocks[0].partition("</SUBJECT-COMPANY>")
     _, cik_marker, cik = subject.partition("<CIK>")
     if not end or not cik_marker:
@@ -64,7 +73,9 @@ def subject_cik(header: str) -> int:
     return int(cik.splitlines()[0].strip())
 
 
-def issuer_cik(client: EdgarClient, filing: IndexFiling, listed: dict[int, set[str]]) -> int:
+def issuer_cik(
+    client: EdgarClient, filing: IndexFiling, listed: dict[int, set[str]],
+) -> int | None:
     # EDGAR can index the accession under both the issuer and its reporter.
     # Prefer the listed CIK path, then use an alternate indexed path if unavailable.
     ordered = sorted(filing.index_ciks, key=lambda cik: cik not in listed)
@@ -116,27 +127,64 @@ def parse_closes(payload: dict, symbol: str) -> dict[date, float]:
     return closes
 
 
-def nasdaq_closes(
-    client: httpx.Client, cache: Path, ticker: str, asset: str, start: date, end: date,
-) -> dict[date, float]:
-    symbol = ticker.replace("-", ".")
-    path = cache / f"nasdaq_{safe_name(symbol)}_{asset}_{start}_{end}.json"
-    if path.exists():
-        return parse_closes(json.loads(path.read_bytes()), symbol)
+def retry_after(value: str) -> float:
+    if value.isascii() and value.isdecimal():
+        return float(value)
+    if value:
+        try:
+            when = parsedate_to_datetime(value)
+            return (when - datetime.now(UTC)).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return 0.0
 
-    response = client.get(
-        f"https://api.nasdaq.com/api/quote/{symbol}/historical",
-        params={
+
+class NasdaqQuotes:
+    def __init__(self, client: httpx.Client, cache: Path):
+        self.client = client
+        self.cache = cache
+        self._next_request = 0.0
+
+    def _get(self, symbol: str, params: dict) -> httpx.Response:
+        wait = self._next_request - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        response = self.client.get(f"https://api.nasdaq.com/api/quote/{symbol}/historical", params=params)
+        self._next_request = time.monotonic() + 1.0
+        return response
+
+    def closes(self, ticker: str, asset: str, start: date, end: date) -> dict[date, float]:
+        symbol = ticker.replace("-", ".")
+        path = self.cache / f"nasdaq_{safe_name(symbol)}_{asset}_{start}_{end}.json"
+        if path.exists():
+            return parse_closes(json.loads(path.read_bytes()), symbol)
+
+        params = {
             "assetclass": asset, "fromdate": start.isoformat(), "todate": end.isoformat(),
             "limit": 200,
-        },
-    )
-    response.raise_for_status()
-    closes = parse_closes(response.json(), symbol)
-    if closes:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(response.content)
-    return closes
+        }
+        response = self._get(symbol, params)
+        if response.status_code == 429 or 500 <= response.status_code < 600:
+            delay = retry_after(response.headers.get("Retry-After", ""))
+            if delay > 60:
+                raise ValueError(f"Nasdaq Historical Quotes asked to retry in {delay:.0f}s for {symbol}")
+            self._next_request = max(self._next_request, time.monotonic() + delay)
+            response = self._get(symbol, params)
+        if response.status_code in {401, 403, 429}:
+            raise ValueError(
+                f"Nasdaq Historical Quotes blocked or rate-limited {symbol} (HTTP {response.status_code})"
+            )
+        if not response.is_success:
+            raise ValueError(f"Nasdaq Historical Quotes failed for {symbol} (HTTP {response.status_code})")
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ValueError(f"Nasdaq Historical Quotes returned a non-JSON response for {symbol}") from exc
+        closes = parse_closes(payload, symbol)
+        if closes:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(response.content)
+        return closes
 
 
 def cumulative_returns(
@@ -151,8 +199,11 @@ def cumulative_returns(
 
     cumulative = [0.0]
     for previous, day in pairwise(window):
-        abnormal = stock[day] / stock[previous] - market[day] / market[previous]
-        cumulative.append(cumulative[-1] + abnormal)
+        stock_return = stock[day] / stock[previous] - 1
+        if abs(stock_return) > MAX_DAILY_MOVE:
+            raise PriceOutlier(f"{day}: {stock_return:+.2%} issuer return")
+        market_return = market[day] / market[previous] - 1
+        cumulative.append(cumulative[-1] + stock_return - market_return)
     return cumulative
 
 
@@ -188,11 +239,15 @@ def run_study(year: int, quarter: int, output: Path) -> None:
     events: set[tuple[int, str, date]] = set()
     with EdgarClient() as sec:
         filings = initial_filings(sec.quarterly_index(year, quarter))
-        listed = listed_tickers(sec.ticker_exchanges())
+        mapping, ticker_map_date = sec.ticker_exchanges()
+        listed = listed_tickers(mapping)
         for filing in filings:
             if not first <= filing.filed < last:
                 raise ValueError(f"{filing.accession} falls outside {year} Q{quarter}")
             cik = issuer_cik(sec, filing, listed)
+            if cik is None:
+                counts["multiple subject companies"] += 1
+                continue
             tickers = listed.get(cik, set())
             if len(tickers) != 1:
                 reason = "unmapped issuer" if not tickers else "multiple listed tickers"
@@ -205,17 +260,24 @@ def run_study(year: int, quarter: int, output: Path) -> None:
             events.add(event)
 
     curves = []
+    outliers = []
     cache = config.RAW_DIR / "filing-radar"
     with httpx.Client(timeout=30, headers={"User-Agent": "Footnote filing-radar"}) as prices:
-        market = nasdaq_closes(prices, cache, "SPY", "etf", price_start, price_end)
+        quotes = NasdaqQuotes(prices, cache)
+        market = quotes.closes("SPY", "etf", price_start, price_end)
         if sum(day >= last for day in market) < SESSIONS:
             raise ValueError("SPY history does not cover 20 sessions after quarter end")
         stocks = {
-            ticker: nasdaq_closes(prices, cache, ticker, "stocks", price_start, price_end)
+            ticker: quotes.closes(ticker, "stocks", price_start, price_end)
             for ticker in sorted({ticker for _, ticker, _ in events})
         }
         for _, ticker, filed in sorted(events):
-            curve = cumulative_returns(filed, stocks[ticker], market)
+            try:
+                curve = cumulative_returns(filed, stocks[ticker], market)
+            except PriceOutlier as exc:
+                counts["issuer daily move above 50% in magnitude"] += 1
+                outliers.append(f"{ticker} filed {filed}, first flagged session {exc}")
+                continue
             if curve is None:
                 reason = "incomplete price window" if stocks[ticker] else "no price history"
                 counts[reason] += 1
@@ -223,10 +285,17 @@ def run_study(year: int, quarter: int, output: Path) -> None:
                 curves.append(curve)
 
     print(f"{year} Q{quarter}: {len(filings)} initial filings, {len(curves)} complete events")
+    print(f"SEC ticker map snapshot downloaded: {ticker_map_date} UTC")
     for reason, count in sorted(counts.items()):
         print(f"  {reason}: {count}")
+    for event in outliers:
+        print(f"  Excluded outlier: {event}")
     if not curves:
         raise ValueError("No complete events to chart")
     write_chart(output, year, quarter, curves)
-    print(f"Mean day-{SESSIONS} cumulative abnormal price return: {mean(c[-1] for c in curves):+.2%}")
+    final = [curve[-1] for curve in curves]
+    se = f"{100 * stdev(final) / math.sqrt(len(final)):.2f} pp" if len(final) > 1 else "unavailable"
+    negative = sum(value < 0 for value in final) / len(final)
+    print(f"Mean day-{SESSIONS} cumulative abnormal price return: {mean(final):+.2%}")
+    print(f"Median: {median(final):+.2%} | Naive standard error: {se} | Negative events: {negative:.1%}")
     print(f"Chart: {output}")
