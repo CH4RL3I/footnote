@@ -1,4 +1,4 @@
-"""Command line: filingqa ingest | index | ask | eval."""
+"""Command line: filingqa ingest | index | ask | eval | filing-radar."""
 
 from __future__ import annotations
 
@@ -83,6 +83,16 @@ def cmd_eval(args) -> None:
     )
 
 
+def cmd_filing_radar(args) -> None:
+    from .filing_radar import run_study
+
+    output = args.output or Path(f"docs/filing-radar-{args.year}-q{args.quarter}.png")
+    try:
+        run_study(args.year, args.quarter, output)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from None
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="filingqa", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -129,6 +139,12 @@ def main(argv: list[str] | None = None) -> None:
         help="v1 reviewed quote manifest; evaluate only annotated questions",
     )
     s.set_defaults(fn=cmd_eval)
+
+    s = sub.add_parser("filing-radar", help="chart abnormal returns after initial Schedule 13Ds")
+    s.add_argument("--year", type=int, default=2026)
+    s.add_argument("--quarter", type=int, choices=range(1, 5), default=3)
+    s.add_argument("--output", type=Path, help="PNG path (default: docs/filing-radar-YEAR-qN.png)")
+    s.set_defaults(fn=cmd_filing_radar)
 
     args = p.parse_args(argv)
     try:

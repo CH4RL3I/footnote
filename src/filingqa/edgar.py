@@ -1,4 +1,4 @@
-"""Minimal SEC EDGAR client: submissions -> 10-K filings, primary documents, XBRL companyfacts.
+"""Minimal SEC EDGAR client for filing indexes, submissions, documents and companyfacts.
 
 SEC fair-access rules: a descriptive User-Agent with contact info and at most 10 requests
 per second. Everything downloaded is cached under data/raw/ so re-runs cost nothing.
@@ -11,6 +11,7 @@ import os
 import re
 import time
 from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
@@ -98,6 +99,12 @@ class EdgarClient:
         )
         self._last = 0.0
 
+    def __enter__(self) -> EdgarClient:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._http.close()
+
     def _get(self, url: str) -> httpx.Response:
         wait = MIN_INTERVAL - (time.monotonic() - self._last)
         if wait > 0:
@@ -123,6 +130,29 @@ class EdgarClient:
             if row["ticker"].upper() == ticker.upper():
                 return int(row["cik_str"])
         raise KeyError(f"unknown ticker {ticker}")
+
+    def quarterly_index(self, year: int, quarter: int) -> str:
+        return self._cached(
+            f"master_{year}_q{quarter}.idx",
+            f"https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{quarter}/master.idx",
+        ).decode("latin-1")
+
+    def ticker_exchanges(self) -> tuple[dict, date]:
+        name = "company_tickers_exchange.json"
+        content = self._cached(
+            name,
+            "https://www.sec.gov/files/company_tickers_exchange.json",
+        )
+        # SEC publishes a current map. Record when this cached copy was downloaded.
+        saved = datetime.fromtimestamp((self.raw_dir / name).stat().st_mtime, UTC).date()
+        return json.loads(content), saved
+
+    def submission_header(self, cik: int, accession: str) -> str:
+        name = f"{accession}-index-headers.html"
+        folder = accession.replace("-", "")
+        return self._cached(
+            name, f"https://www.sec.gov/Archives/edgar/data/{cik}/{folder}/{name}",
+        ).decode("latin-1")
 
     def filings(self, ticker: str, n: int) -> list[Filing]:
         cik = self.cik_for(ticker)

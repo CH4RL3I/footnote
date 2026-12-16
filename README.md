@@ -297,6 +297,58 @@ must not be presented as a controlled improvement in the underlying model.
 
 [docs/qualitative.md](docs/qualitative.md) has ten hand-written questions (risk factors, segment commentary, cybersecurity governance) with the answers, citations and retrieved pages. They are **not scored**. There is no gold answer, so they only show behaviour. Reading them: some answers are grounded and readable (Microsoft cybersecurity governance, Coca-Cola health and wellness), some are shallow (NVIDIA export controls, one sentence and no citation), and one is off target (the Apple Services question retrieved a revenue-recognition note rather than segment commentary).
 
+## Filing radar: Schedule 13D event study
+
+This study tracks the 20 trading sessions after initial Schedule 13D filings in
+Q3 2026 (July through September). Footnote reads the
+[EDGAR quarterly master index](https://www.sec.gov/Archives/edgar/full-index/2026/QTR3/master.idx),
+excludes amendments and deduplicates accession numbers. The submission header
+identifies the subject company. The [SEC ticker and exchange list](https://www.sec.gov/files/company_tickers_exchange.json)
+maps its CIK to a US exchange-listed ticker using the snapshot downloaded on
+December 16, 2026 UTC. The study uses that ticker as a proxy for the security
+named in the filing. Issuers taken over after the quarter are dropped as unmapped
+when their ticker disappears from the list. Each issuer and filing date counts
+once. Filings with multiple subject companies are excluded.
+
+Of 270 initial filings, 146 events entered the chart. The study excluded
+52 filings without a listed ticker and 47 with multiple listed tickers. It then
+collapsed 18 same-issuer, same-date filings and dropped two events with missing
+or incomplete prices. It also excluded five events with an issuer daily price
+return above 50% in magnitude. Through day 20, mean cumulative abnormal price
+return was −7.04 percentage points versus SPY, the median was −4.05 percentage
+points, and 57.5% of events were negative. The naive standard error was 2.54
+percentage points. Event windows overlap, so the independence assumption behind
+that standard error fails.
+
+![Mean cumulative abnormal price return through 20 trading sessions after an initial Schedule 13D filing](docs/filing-radar-2026-q3.png)
+
+The model subtracts SPY's daily close-to-close return from the issuer's daily
+close-to-close return, sums the differences through each session, and averages the
+result with equal weight per event. Day 1 is the first SPY trading session strictly
+after the SEC filing date. Its return starts at the preceding trading session's
+close. This convention uses the date alone and omits filing-day returns when
+the filing date is a trading day.
+[Nasdaq Historical Quotes](https://www.nasdaq.com/market-activity/quotes/historical)
+provides the daily closes for both sides through an undocumented endpoint.
+Automated use may require Nasdaq's permission under its
+[terms](https://www.nasdaq.com/legal). The calculation uses the published closes
+as supplied. The daily-move filter can exclude both splits and genuine large
+price changes. Excluding cash distributions can make distribution-paying targets
+such as closed-end funds look worse than they would on a total-return basis.
+Other news can affect the returns, so treat the chart as a descriptive result
+for the covered events.
+
+With the same `SEC_USER_AGENT` setting as the Quickstart, regenerate the chart:
+
+```bash
+uv run filingqa filing-radar
+```
+
+The command prints the ticker-map download date, cohort counts, flagged events,
+and day-20 statistics. Source responses are cached under `data/raw/`. Use
+`--year`, `--quarter`, and `--output` to choose another completed quarter or chart
+path.
+
 ## Design
 
 - `filingqa.edgar`: EDGAR client. Descriptive User-Agent from `SEC_USER_AGENT` (fails clearly if missing), at most about 6.5 requests per second, raw downloads cached in `data/raw/`.
